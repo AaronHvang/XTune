@@ -166,20 +166,37 @@ class QQMusicDataSource @Inject constructor(
                 if (albums.isNotEmpty()) add(HomeSection(name, albums))
             }
             // ── 个性化推荐 ──
-            val guessResult = runCatching {
-                val fromGuess = api.guessLikeSongs(30)
-                if (fromGuess.isNotEmpty()) fromGuess else api.radarSongs(limit = 30)
+            // 猜你喜欢：登录态 guessLikeSongs（QQ 硬上限约 5 首），不够就用雷达推荐补足
+            val guessSongs = mutableListOf<com.qqmusictv.data.qq.QQSong>()
+            runCatching {
+                val fromGuess = api.guessLikeSongs(100)
+                if (fromGuess.isNotEmpty()) guessSongs.addAll(fromGuess)
+                // guessLikeSongs 接口硬上限约 5 首，不够的话用雷达推荐翻页补足到 ~50 首
+                if (guessSongs.size < 15) {
+                    for (page in 1..4) {
+                        val radar = api.radarSongs(page = page, limit = 30)
+                        if (radar.isEmpty()) break
+                        guessSongs.addAll(radar)
+                    }
+                }
             }
-            val guessSongs = guessResult.getOrDefault(emptyList())
-            android.util.Log.d("QQBrowse", "猜你喜欢: ${guessSongs.size} 首, error=${guessResult.exceptionOrNull()?.message}")
-            if (guessSongs.isNotEmpty()) {
-                add(HomeSection("猜你喜欢", videos = guessSongs.map(::toSongDto)))
+            val guessDistinct = guessSongs.distinctBy { it.mid }
+            android.util.Log.d("QQBrowse", "猜你喜欢: ${guessDistinct.size} 首")
+            if (guessDistinct.isNotEmpty()) {
+                add(HomeSection("猜你喜欢", videos = guessDistinct.map(::toSongDto)))
             }
-            val dailyResult = runCatching { api.newSongRecommend(type = 5, limit = 30) }
-            val dailySongs = dailyResult.getOrDefault(emptyList())
-            android.util.Log.d("QQBrowse", "每日30首: ${dailySongs.size} 首, error=${dailyResult.exceptionOrNull()?.message}")
-            if (dailySongs.isNotEmpty()) {
-                add(HomeSection("每日30首", videos = dailySongs.map(::toSongDto)))
+            // 每日30首：多 type 组合拿更多
+            val dailySongs = mutableListOf<com.qqmusictv.data.qq.QQSong>()
+            runCatching {
+                // type 5=全部, 1=华语, 2=欧美 — 三波合并去重
+                dailySongs.addAll(api.newSongRecommend(type = 5, limit = 50))
+                dailySongs.addAll(api.newSongRecommend(type = 1, limit = 30))
+                dailySongs.addAll(api.newSongRecommend(type = 2, limit = 30))
+            }
+            val dailyDistinct = dailySongs.distinctBy { it.mid }
+            android.util.Log.d("QQBrowse", "每日30首: ${dailyDistinct.size} 首")
+            if (dailyDistinct.isNotEmpty()) {
+                add(HomeSection("每日30首", videos = dailyDistinct.map(::toSongDto)))
             }
         }
     }.getOrDefault(emptyList())

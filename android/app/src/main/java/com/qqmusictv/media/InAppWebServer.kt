@@ -206,7 +206,7 @@ class InAppWebServer @Inject constructor(
         return "http://${current.address}:${current.port}"
     }
 
-    private fun handle(socket: Socket) {
+    private suspend fun handle(socket: Socket) {
         try {
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val out = BufferedOutputStream(socket.getOutputStream())
@@ -282,7 +282,7 @@ class InAppWebServer @Inject constructor(
     }
 
     /** Exchanges the stored cookie for a fresh vkey URL, then lets the player follow the redirect. */
-    private fun handleStream(out: BufferedOutputStream, rawId: String) {
+    private suspend fun handleStream(out: BufferedOutputStream, rawId: String) {
         val songMid = rawId.substringBefore('?').trim()
         if (songMid.isEmpty()) { send(out, 400, "text/plain", "missing song id"); return }
         val now = System.currentTimeMillis()
@@ -292,7 +292,7 @@ class InAppWebServer @Inject constructor(
             return
         }
         if (cached != null) streamUrlCache.remove(songMid)
-        val url = runBlocking { qqApi.streamUrl(songMid) }
+        val url = qqApi.streamUrl(songMid)
         if (url.isNullOrEmpty()) {
             // 失败不入缓存：多半是会员/版权/cookie 临时问题，缓存下来会把瞬时故障固化 8 分钟。
             val hint = if (!qqCookies.hasLogin())

@@ -1518,29 +1518,21 @@ class PlayerViewModel @Inject constructor(
             !_state.value.isLiveRadio) {
             prefetchStreamUrl(nextSong)
         }
-        // Wait for THIS song to be playable before warming the next one. Firing both at
-        // once splits the WAN download and the song you're waiting on lands last — a
-        // skip used to queue up four concurrent decrypts and take 30s+. Cancelled on
-        // the next playQueueItem, so hammering skip only ever warms the song you land on.
         // Persist the song change right away rather than waiting up to 10s for the
         // ticker — that window is what let a restore come back on a previous track.
         lastAutoSaveMs = System.currentTimeMillis()
         saveState()
         prefetchJob?.cancel()
+        // ⚡ 立即预取下一首，不等当前歌 STATE_READY
+        // 原因：预取只做 vkey 调用 (~300ms，API server 非 CDN) + 下载 64KB 音频，
+        // 几乎不占带宽。原来"等 ready 再预取"意味着切歌瞬间才开始拿 vkey，
+        // 用户听到的就是 ~300-500ms 的白屏卡顿。
         if (full && nextSong != null) {
-            prefetchLyrics(nextSong)   // warm lyrics now — cheap, independent of the audio decrypt
+            prefetchLyrics(nextSong)
+            prefetchRequestedForSongId = nextSong.id
             prefetchJob = viewModelScope.launch {
-                val deadline = System.currentTimeMillis() + 60_000
-                while (myGen == playGen && !currentSourceReady(myGen) &&
-                       System.currentTimeMillis() < deadline) {
-                    delay(300)
-                }
-                if (!currentSourceReady(myGen)) {
-                    webServer.addLog("PRE", "prefetch N+1 abandoned — ${song.title} not current/ready gen=$myGen/$playGen")
-                    return@launch
-                }
-                prefetchRequestedForSongId = nextSong.id
-                webServer.addLog("PRE", "prefetch N+1 song=${nextSong.title}")
+                if (myGen != playGen) return@launch
+                webServer.addLog("PRE", "prefetch N+1 song=${nextSong.title} (immediate, no-ready-wait)")
                 prefetchSong(nextSong)
             }
         } else {
@@ -1963,16 +1955,25 @@ class PlayerViewModel @Inject constructor(
         val url = repo.prefetchUrl(song.id)
         webServer.addLog("PRE", "prefetch start song=${song.title} url=$url")
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            var conn: java.net.HttpURLConnection? = null
             try {
-                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                conn.requestMethod = "GET"
-                conn.connectTimeout = 5_000
-                conn.readTimeout = 10_000
-                val code = conn.responseCode
-                conn.disconnect()
+                val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn = c
+                c.requestMethod = "GET"
+                c.connectTimeout = 5_000
+                c.readTimeout = 15_000
+                val code = c.responseCode
                 webServer.addLog("PRE", "prefetch response=$code song=${song.title}")
+                if (code in 200..299) {
+                    // 真下载前 64KB 音频数据，把 CDN TCP 连接热起来 + 前几帧预填充。
+                    // ExoPlayer 切过来时可以直接从 CDN 拿数据而不用重新建链。
+                    val bytes = c.inputStream?.use { it.read(ByteArray(64 * 1024)) } ?: 0
+                    webServer.addLog("PRE", "prefetch downloaded=${bytes}B song=${song.title}")
+                }
             } catch (e: Exception) {
                 webServer.addLog("PRE", "prefetch error=${e.message} song=${song.title}")
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
             }
         }
     }

@@ -141,13 +141,19 @@ class BrowseViewModel @Inject constructor(
         if (key != cacheKey(mutPrefs.getMUT())) return
         result
             .onSuccess { resp ->
+                android.util.Log.d("QQBrowse", "resp.sections titles=${resp.sections.map { "${it.title}(a=${it.albums.size},v=${it.videos.size})" }}")
                 // DTO → BrowseShelf mapping allocates heavily; move off Main so the
                 // shelf reveal on tab-switch never stalls on object construction.
                 val fresh = withContext(kotlinx.coroutines.Dispatchers.Default) {
                     resp.sections.map { s ->
                         BrowseShelf(s.title, s.albums.map(repo::albumFromDto), s.videos.map(repo::songFromDto), s.roomId, s.style)
-                    }.map(BrowseFeedPolicy::sanitize).filter(BrowseFeedPolicy::hasContent)
+                    }.map { s ->
+                        val sanitized = BrowseFeedPolicy.sanitize(s)
+                        android.util.Log.d("QQBrowse", "shelf ${s.title}: albums=${s.albums.size}→${sanitized.albums.size}, videos=${s.videos.size}→${sanitized.videos.size}")
+                        sanitized
+                    }.filter(BrowseFeedPolicy::hasContent)
                 }
+                android.util.Log.d("QQBrowse", "fresh titles=${fresh.map { "${it.title}(a=${it.albums.size},v=${it.videos.size})" }}")
                 val visible = BrowseFeedPolicy.select(fresh, cached)
                 _state.value = BrowseUiState(isLoading = false, shelves = visible)
                 if (fresh.isNotEmpty()) {
