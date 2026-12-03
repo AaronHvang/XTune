@@ -104,6 +104,16 @@ class MainActivity : ComponentActivity() {
             if (navVm.isOnNowPlaying) navVm.toggleQueuePanel()
             else navVm.navigateToNowPlaying()
         }) return true
+        // Bolt-style backstop: some TV firmwares (FFalcon/TCL) never surface FocusDirection.Up
+        // to Compose, so the capsule is unreachable from the first content row. Intercept only
+        // when the cursor really sits on that first row — every other position falls through so
+        // row-by-row navigation keeps working exactly as before.
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+            navVm.onContentTab && navVm.firstRowFocused) {
+            navVm.requestTopCapsuleFocus?.invoke()
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { playerVm.togglePlayPause(); return true }

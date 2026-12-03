@@ -59,6 +59,9 @@ class InAppWebServer @Inject constructor(
     val isEnabled: Boolean get() = wsPrefs.getBoolean("web_enabled", true)
     val running: Boolean get() = endpoint.value.phase == PhoneServerPhase.READY
 
+    /** DebugLogZipper 需要 app 内部的日志缓存。 */
+    fun logText(): String = synchronized(logs) { logs.joinToString("\n") }
+
     /** Called once at app start: remember the scope and start only if enabled. */
     fun boot(scope: CoroutineScope) {
         appScope = scope
@@ -248,6 +251,7 @@ class InAppWebServer @Inject constructor(
                 method == "GET"  && path == "/status"      -> send(out, 200, "application/json", status())
                 method == "GET"  && path == "/logs"        -> send(out, 200, "application/json", logsJson())
                 method == "GET"  && path == "/stream"      -> { handleSse(socket, out); return }
+                method == "GET"  && path == "/debug.zip"   -> sendDebugZip(out)
 
                 method == "GET"  && path == "/netlogs"     -> send(out, 200, "application/json", netLogsJson())
                 method == "GET"  && path == "/report"      -> send(out, 200, "text/plain", bugReport(), "Content-Disposition: attachment; filename=\"qqmusic-tv-bugreport.txt\"\r\n")
@@ -439,6 +443,24 @@ $state
         val status = mapOf(200 to "OK", 302 to "Found", 303 to "See Other", 400 to "Bad Request", 404 to "Not Found")[code] ?: "Error"
         val resp = "HTTP/1.1 $code $status\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n$extra\r\n"
         out.write(resp.toByteArray()); out.write(bytes)
+    }
+
+    private fun sendBinary(out: BufferedOutputStream, code: Int, type: String, bytes: ByteArray, extra: String = "") {
+        val status = mapOf(200 to "OK", 302 to "Found", 303 to "See Other", 400 to "Bad Request", 404 to "Not Found")[code] ?: "Error"
+        val resp = "HTTP/1.1 $code $status\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n$extra\r\n"
+        out.write(resp.toByteArray()); out.write(bytes)
+    }
+
+    /** 最近一次 DebugLogZipper.build() 产出的 zip。用户没点过"导出日志"就不存在。 */
+    private fun sendDebugZip(out: BufferedOutputStream) {
+        val zip = com.qqmusictv.util.DebugLogZipper.latestZip
+        if (zip == null || !zip.exists()) {
+            send(out, 404, "text/plain", "No debug zip yet. Open Dev menu → Export logs first.")
+            return
+        }
+        val bytes = zip.readBytes()
+        sendBinary(out, 200, "application/zip", bytes,
+            "Content-Disposition: attachment; filename=\"${zip.name}\"\r\n")
     }
 
     private fun redirect(out: BufferedOutputStream, to: String) = send(out, 303, "text/plain", "", "Location: $to\r\n")

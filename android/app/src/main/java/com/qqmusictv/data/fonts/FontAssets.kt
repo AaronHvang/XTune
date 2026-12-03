@@ -12,9 +12,11 @@ internal object FontAssets {
         val name = "NotoSansCJKsc-$weight.otf"
         val path = "Sans/OTF/SimplifiedChinese/$name"
         return FontAsset(name, bytes, sha, listOf(
-            "https://mirrors.nju.edu.cn/CTAN/fonts/notocjksc/$name",
-            "https://mirrors.tuna.tsinghua.edu.cn/CTAN/fonts/notocjksc/$name",
+            // 源列表（实测 2026-11-18）：mirrors.nju.edu.cn → 429 限流，mirrors.tuna.tsinghua.edu.cn → 403 禁止
+            // 目前能通的：jsDelivr（Cloudflare 国内 POP）、GitHub raw、GitHub
             "https://cdn.jsdelivr.net/gh/notofonts/noto-cjk@$VERSION/$path",
+            "https://raw.githubusercontent.com/notofonts/noto-cjk/$VERSION/$path",
+            "https://github.com/notofonts/noto-cjk/raw/$VERSION/$path",
         ))
     }
     val all = listOf(

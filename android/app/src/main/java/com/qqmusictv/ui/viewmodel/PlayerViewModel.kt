@@ -664,6 +664,18 @@ class PlayerViewModel @Inject constructor(
             webServer.addLog("EXO", "isPlaying=$isPlaying pos=${pos}ms song=$song source=${player.currentMediaItem?.mediaId} gen=$attachedSourceGeneration/$playGen preparing=${sourcePreparation.isPending} cfade=$crossfadeInProgress")
             if (isPlaying && radioActive) radioRecoveries = 0   // live radio recovered
             _state.update { it.copy(isPlaying = isPlaying, stationLaunch = if (isPlaying && radioActive && (it.stationLaunch == null || player.currentMediaItem?.mediaId == it.stationLaunch.id)) null else it.stationLaunch) }
+            // 前台 Service 保活：只有用户开启了后台播放才挂 Service（用户明确关掉后台播放时，
+            // 不挂 Service 让系统可以在 Home 后回收资源）。
+            if (backgroundPlayEnabled) {
+                if (isPlaying) {
+                    val title = _state.value.currentSong?.title
+                    val artist = _state.value.currentSong?.artistName
+                    val album = _state.value.currentSong?.albumName
+                    com.qqmusictv.media.MediaPlaybackService.startPlayback(context, title, artist, album)
+                } else {
+                    com.qqmusictv.media.MediaPlaybackService.stopPlayback(context)
+                }
+            }
         }
         override fun onPlaybackStateChanged(state: Int) {
             val name = when (state) {
@@ -2399,6 +2411,8 @@ class PlayerViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        // 退出前先停掉前台 Service —— ViewModel 死了但 Service 活着会变成 orphan。
+        com.qqmusictv.media.MediaPlaybackService.stopPlayback(context)
         radioRetryJob?.cancel()
         unregisterPlaybackCallback()
         abandonAudioFocus()

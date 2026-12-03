@@ -64,6 +64,8 @@ fun DevMenuScreen(
     var showDev by remember { mutableStateOf(false) }
     var confirmReset by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
+    var showDebugLogsQr by remember { mutableStateOf(false) }
+    var debugLogsUrl by remember { mutableStateOf("") }
     val ctx = LocalContext.current
     val english = com.qqmusictv.i18n.AppLanguage.code == "en"
     fun tx(zh: String, en: String) = if (english) en else zh
@@ -270,6 +272,24 @@ fun DevMenuScreen(
             }
             item { SettingsSection(tr(R.string.msg_226)) { BugReportRow(state.webServerUrl) } }
             item {
+                SettingsSection(tx("诊断日志", "Diagnostic logs")) {
+                    ActionSettingRow(
+                        tx("导出日志（扫码下载）", "Export logs (QR download)"),
+                        tx("包含崩溃堆栈、网络请求、app 日志和 logcat",
+                            "Crash stack, network, app logs and logcat"),
+                        onClick = {
+                            kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val url = runCatching { vm.buildDebugLogs() }.getOrDefault("")
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    debugLogsUrl = url
+                                    showDebugLogsQr = true
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+            item {
                 SettingsSection(tr(R.string.msg_227)) {
                     ActionSettingRow(tr(R.string.msg_228), tr(R.string.msg_229), danger = true) { vm.clearMUT() }
                     SettingDivider()
@@ -290,6 +310,11 @@ fun DevMenuScreen(
     }
 
     if (showQQWebLogin) QQWebLoginDialog(onClose = { showQQWebLogin = false })
+
+    if (showDebugLogsQr) DebugLogsQrDialog(
+        url = debugLogsUrl,
+        onDismiss = { showDebugLogsQr = false }
+    )
 
     if (confirmLogout) {
         com.qqmusictv.ui.components.ConfirmationDialog(

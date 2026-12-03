@@ -59,11 +59,13 @@
 
 
 
-        <!-- Removed MediaPlaybackService: it was a redundant MediaSessionService with a dummy
-             idle ExoPlayer. Real playback + its MediaSession live in PlayerViewModel; media buttons
-             route through that session and MainActivity.dispatchKeyEvent. The system could start this
-             service foreground (media controls / Bluetooth) while its dummy player was idle, so Media3
-             never called startForeground() within 5s → RemoteServiceException killed the whole app
-             (crash seen especially around video playback, where the audio player is paused). -->
+
+
+        <!-- 轻量前台服务：播放音频期间保活进程，让 LMKD 不会在后台 3 分钟左右杀掉 app。
+             播放器本体仍在 PlayerViewModel，这个 Service 只负责 startForeground()。 -->
+        <service android:name=".media.MediaPlaybackService"
+                 android:enabled="true"
+                 android:exported="false"
+                 android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>

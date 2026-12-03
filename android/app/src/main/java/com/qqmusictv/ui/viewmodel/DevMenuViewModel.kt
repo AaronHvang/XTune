@@ -57,6 +57,7 @@ class DevMenuViewModel @Inject constructor(
     private val lyricsOffsetPrefs: LyricsOffsetPreferences,
     private val crossfadePrefs: CrossfadePreferences,
     private val beatAnalyzer: BeatAnalyzer,
+    private val debugZipper: com.qqmusictv.util.DebugLogZipper,
 ) : ViewModel() {
 
     data class UpdateState(val phase: String = "idle", val info: com.qqmusictv.data.updates.UpdateInfo? = null,
@@ -242,6 +243,12 @@ class DevMenuViewModel @Inject constructor(
     fun networkLogs(): List<String> = NetworkLog.getAll()
 
     fun clearLogs() = _state.update { it.copy(logs = emptyList()) }
+
+    /** 生成诊断 zip 并返回二维码下载 URL（扫码即可用手机下载）。 */
+    suspend fun buildDebugLogs(): String = withContext(Dispatchers.IO) {
+        debugZipper.build()
+        debugZipper.qrUrl()
+    }
 
     private fun log(level: String, message: String) {
         val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())

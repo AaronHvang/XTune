@@ -12,7 +12,8 @@ object VideoPlaybackPolicy {
     fun audio(songs: List<Song>) = songs.filter(::allows)
     fun sections(input: List<HomeSection>): List<HomeSection> = input.mapNotNull { section ->
         val albums = section.albums.filter { allows(it.id, it.type) }
-        if (albums.isEmpty()) null else section.copy(albums = albums, videos = emptyList())
+        val videos = section.videos.filter { allows(it.id, it.type) }  // keep audio songs, drop real videos
+        if (albums.isEmpty() && videos.isEmpty()) null else section.copy(albums = albums, videos = videos)
     }
     fun home(response: HomeResponse) = response.copy(sections = sections(response.sections))
     fun room(response: MultiRoomDto) = response.copy(sections = sections(response.sections))

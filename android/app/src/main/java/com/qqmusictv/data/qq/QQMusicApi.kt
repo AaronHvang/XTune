@@ -271,6 +271,76 @@ class QQMusicApi @Inject constructor(private val cookies: QQCookieStore) {
         QQChart(name, songs.take(limit), cover)
     }
 
+    // ── 个性化推荐 ────────────────────────────────────────────────────────
+    /**
+     * 猜你喜欢 — 需要登录态，否则返回空。
+     * 未登录时用 [radarSongs] 做 fallback。
+     */
+    suspend fun guessLikeSongs(limit: Int = 30): List<QQSong> = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("req_0", JSONObject()
+                .put("module", "music.radioProxy.MbTrackRadioSvr")
+                .put("method", "get_radio_track")
+                .put("param", JSONObject()
+                    .put("id", 99)
+                    .put("num", limit)
+                    .put("from", 0)
+                    .put("scene", 0)
+                    .put("song_ids", JSONArray())))
+            .put("comm", comm())
+        val json = runCatching { postJson(MUSICU, body.toString()) }.getOrNull()
+        val tracks = json?.optJSONObject("req_0")
+            ?.optJSONObject("data")
+            ?.optJSONArray("tracks")
+            ?: return@withContext emptyList()
+        tracks.mapObjects { o ->
+            val track = o.optJSONObject("Track") ?: o
+            parseSong(track)
+        }.filterNotNull()
+    }
+
+    /** 雷达推荐 — 未登录也能返回个性化推荐（基于 uin=0 的通用模型）。 */
+    suspend fun radarSongs(page: Int = 1, limit: Int = 30): List<QQSong> = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("req_0", JSONObject()
+                .put("module", "music.recommend.TrackRelationServer")
+                .put("method", "GetRadarSong")
+                .put("param", JSONObject()
+                    .put("Page", page)
+                    .put("ReqType", 0)
+                    .put("FavSongs", JSONArray())
+                    .put("EntranceSongs", JSONArray())))
+            .put("comm", comm())
+        val json = runCatching { postJson(MUSICU, body.toString()) }.getOrNull()
+        val vec = json?.optJSONObject("req_0")
+            ?.optJSONObject("data")
+            ?.optJSONArray("VecSongs")
+            ?: return@withContext emptyList()
+        vec.mapObjects { o ->
+            val track = o.optJSONObject("Track") ?: o
+            parseSong(track)
+        }.filterNotNull().take(limit)
+    }
+
+    /**
+     * 新歌推荐 — 每日30首的轻量替代（未登录可用）。
+     * type: 1=内地, 2=欧美, 3=日本, 4=韩国, 5=最新, 6=港台
+     */
+    suspend fun newSongRecommend(type: Int = 5, limit: Int = 30): List<QQSong> = withContext(Dispatchers.IO) {
+        val body = JSONObject()
+            .put("req_0", JSONObject()
+                .put("module", "newsong.NewSongServer")
+                .put("method", "get_new_song_info")
+                .put("param", JSONObject().put("type", type)))
+            .put("comm", comm())
+        val json = runCatching { postJson(MUSICU, body.toString()) }.getOrNull()
+        val songlist = json?.optJSONObject("req_0")
+            ?.optJSONObject("data")
+            ?.optJSONArray("songlist")
+            ?: return@withContext emptyList()
+        songlist.mapObjects(::parseSong).filterNotNull().take(limit)
+    }
+
     // ── Library (needs cookie) ────────────────────────────────────────────
     suspend fun userPlaylists(uin: String, limit: Int = 100): List<QQPlaylist> = withContext(Dispatchers.IO) {
         if (uin.isEmpty()) return@withContext emptyList()

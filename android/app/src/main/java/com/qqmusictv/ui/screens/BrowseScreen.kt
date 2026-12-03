@@ -76,8 +76,12 @@ data class BrowseUiState(
 )
 
 internal object BrowseFeedPolicy {
-    fun sanitize(shelf: BrowseShelf) = shelf.copy(albums = shelf.albums.filter { com.qqmusictv.data.VideoPlaybackPolicy.allows(it.id, it.type) }, videos = emptyList())
-    fun hasContent(shelf: BrowseShelf): Boolean = sanitize(shelf).albums.isNotEmpty()
+    fun sanitize(shelf: BrowseShelf) = shelf.copy(
+        albums = shelf.albums.filter { com.qqmusictv.data.VideoPlaybackPolicy.allows(it.id, it.type) },
+        videos = shelf.videos.filter { com.qqmusictv.data.VideoPlaybackPolicy.allows(it.id, it.type) }
+    )
+    fun hasContent(shelf: BrowseShelf): Boolean =
+        shelf.albums.isNotEmpty() || shelf.videos.isNotEmpty()
 
     fun shouldShowSkeleton(state: BrowseUiState): Boolean =
         !state.isRestoringCache && state.isLoading && state.shelves.isEmpty()
@@ -246,19 +250,29 @@ fun BrowseScreen(
         // browse shelves 里的"推荐歌单"排到最后；含"榜"的(巅峰榜/排行榜)排到最前。
         val filteredSections = sections.filter { !it.title.contains("推荐") }
         val orderedShelves = run {
-            val (charts, rest) = state.shelves.partition { it.title.contains("榜") }
-            val (picks, others) = rest.partition { it.title.contains("推荐") }
+            val personalizedTitles = setOf("猜你喜欢", "每日30首")
+            val (_, rest) = state.shelves.partition { it.title in personalizedTitles }
+            val (charts, rest2) = rest.partition { it.title.contains("榜") }
+            val (picks, others) = rest2.partition { it.title.contains("推荐") }
             charts + others + picks
         }
+        val personalizedShelves = state.shelves.filter { it.title in setOf("猜你喜欢", "每日30首") }
+        android.util.Log.d("QQBrowse", "orderedShelves=${orderedShelves.map { "${it.title}(a=${it.albums.size},v=${it.videos.size})" }}")
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 100.dp, bottom = 102.dp),
             verticalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            // Recommendations first (华语流行 / 欧美热歌), then the browse shelves.
-            itemsIndexed(filteredSections, key = { _, section -> "home:${section.title}" }) { index, section ->
+            // 1. 个性化推荐（猜你喜欢、每日30首）最前
+            itemsIndexed(personalizedShelves, key = { _, item -> "personal:${item.title}" }) { index, shelf ->
                 Box(Modifier.returnToTabOnUp(if (index == 0) onReturnToTab else null)) {
+                    BrowseVideoRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.videos, playerVm)
+                }
+            }
+            // 2. Home 推荐（华语流行 / 欧美热歌）
+            itemsIndexed(filteredSections, key = { _, section -> "home:${section.title}" }) { index, section ->
+                Box(Modifier.returnToTabOnUp(if (personalizedShelves.isEmpty() && index == 0) onReturnToTab else null)) {
                     HomeSectionRow(
                         section = section,
                         playerVm = playerVm,
@@ -269,8 +283,9 @@ fun BrowseScreen(
                     )
                 }
             }
+            // 3. Browse shelves（排行榜、流派、推荐歌单）
             itemsIndexed(orderedShelves, key = { _, item -> "browse:${item.title}" }) { index, shelf ->
-                val firstRow = filteredSections.isEmpty() && index == orderedShelves.indexOfFirst { it.albums.isNotEmpty() || it.videos.isNotEmpty() }
+                val firstRow = personalizedShelves.isEmpty() && filteredSections.isEmpty() && index == orderedShelves.indexOfFirst { it.albums.isNotEmpty() || it.videos.isNotEmpty() }
                 Box(Modifier.returnToTabOnUp(if (firstRow) onReturnToTab else null)) {
                     when {
                         shelf.style == "spotlight" && shelf.albums.isNotEmpty() ->
@@ -341,8 +356,10 @@ private fun BrowseVideoRow(title: String, videos: List<com.qqmusictv.data.model.
                         Box(Modifier.width(230.dp).height(129.dp).focusedArtworkBorder(RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).background(com.qqmusictv.ui.theme.AppPalette.adaptive(Color(0xFFF5F5F7), Color(0xFF222225)))) {
                             if (v.artworkUrl != null)
                                 AsyncImage(model = v.artworkUrl(480), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF31C27C)).padding(horizontal = 5.dp, vertical = 1.dp)) {
-                                Text("MV", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            if (v.isMusicVideo) {
+                                Box(Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFF31C27C)).padding(horizontal = 5.dp, vertical = 1.dp)) {
+                                    Text("MV", fontSize = 9.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                         Spacer(Modifier.height(6.dp))

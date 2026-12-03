@@ -150,6 +150,7 @@ class QQMusicDataSource @Inject constructor(
     }.getOrDefault(emptyList())
 
     suspend fun browse(): List<HomeSection> = runCatching {
+        android.util.Log.d("QQBrowse", "browse() start")
         buildList {
             val charts = CHART_IDS.mapNotNull { (id, label) ->
                 runCatching {
@@ -163,6 +164,22 @@ class QQMusicDataSource @Inject constructor(
             GENRES.take(6).forEach { (id, name) ->
                 val albums = api.recommendPlaylists(20, id).map { toPlaylistAlbum(it) }
                 if (albums.isNotEmpty()) add(HomeSection(name, albums))
+            }
+            // ── 个性化推荐 ──
+            val guessResult = runCatching {
+                val fromGuess = api.guessLikeSongs(30)
+                if (fromGuess.isNotEmpty()) fromGuess else api.radarSongs(limit = 30)
+            }
+            val guessSongs = guessResult.getOrDefault(emptyList())
+            android.util.Log.d("QQBrowse", "猜你喜欢: ${guessSongs.size} 首, error=${guessResult.exceptionOrNull()?.message}")
+            if (guessSongs.isNotEmpty()) {
+                add(HomeSection("猜你喜欢", videos = guessSongs.map(::toSongDto)))
+            }
+            val dailyResult = runCatching { api.newSongRecommend(type = 5, limit = 30) }
+            val dailySongs = dailyResult.getOrDefault(emptyList())
+            android.util.Log.d("QQBrowse", "每日30首: ${dailySongs.size} 首, error=${dailyResult.exceptionOrNull()?.message}")
+            if (dailySongs.isNotEmpty()) {
+                add(HomeSection("每日30首", videos = dailySongs.map(::toSongDto)))
             }
         }
     }.getOrDefault(emptyList())

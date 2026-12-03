@@ -98,6 +98,10 @@ fun AppShell(modifier: Modifier = Modifier, onStartupReady: () -> Unit = {}) {
         selectedTab = tab
         tabFocus.getValue(tab).requestFocus()
     }
+    // Bolt 式 UP 兜底：Activity 只在「光标位于内容第一行」时拦截 UP，这里负责把焦点送回胶囊。
+    LaunchedEffect(Unit) {
+        navVm.requestTopCapsuleFocus = { requestTabFocus(pendingTab ?: selectedTab) }
+    }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val inputModeManager = androidx.compose.ui.platform.LocalInputModeManager.current
     val contentFocusHandoff = com.qqmusictv.ui.navigation.rememberNavigationFocusHandoff(navController, returnState)
@@ -127,7 +131,7 @@ fun AppShell(modifier: Modifier = Modifier, onStartupReady: () -> Unit = {}) {
     var postLoginHomeReturnPending by rememberSaveable { mutableStateOf(false) }
     var postLoginHomeScrollPending by rememberSaveable { mutableStateOf(false) }
     val authorizationRevision by playerVm.authorizationRevision.collectAsState()
-    val warmPages = !showOnboarding || authorizationRevision > 0L
+    val warmPages = true  // Browse/Search APIs are public — no auth needed to start fetching.
     val browseVm: BrowseViewModel? = if (warmPages) hiltViewModel<BrowseViewModel>() else null
     val searchVm: com.qqmusictv.ui.viewmodel.SearchViewModel? = if (warmPages) hiltViewModel<com.qqmusictv.ui.viewmodel.SearchViewModel>() else null
     // Authorization arrival, not leaving the login screen, starts each root page's first load.
@@ -234,27 +238,33 @@ fun AppShell(modifier: Modifier = Modifier, onStartupReady: () -> Unit = {}) {
         Screen.DevMenu.route -> TopNavTab.Dev
         else -> null
     }
-    // Joined on first visit, so start-up does not compose four pages at once.
-    val mountedTabs = remember { androidx.compose.runtime.mutableStateMapOf(TopNavTab.Browse to true) }
-    LaunchedEffect(activeTabRoot) { activeTabRoot?.let { mountedTabs[it] = true } }
-    // 启动页消失后，在后台把其余 tab 依次挂载一遍。这样用户第一次切到任意 tab 时，
-    // 页面早已 compose/measure 完毕，不会出现切 tab 卡顿。错开时间避免一次性重组冲击当前 Browse 页。
-    LaunchedEffect(startupCanDismiss) {
-        if (!startupCanDismiss) return@LaunchedEffect
-        val rest = listOf(TopNavTab.Library, TopNavTab.Search, TopNavTab.Dev)
-        for ((i, tab) in rest.withIndex()) {
-            kotlinx.coroutines.delay(250L * (i + 1))
-            mountedTabs[tab] = true
-        }
-    }
     // While a detail page is on top the layer fades out; keep drawing the page it came from.
     var lastTabRoot by remember { mutableStateOf(TopNavTab.Browse) }
     LaunchedEffect(activeTabRoot) { activeTabRoot?.let { lastTabRoot = it } }
     val drawnTab = activeTabRoot ?: lastTabRoot
+    // Bolt IPTV keeps its pages alive and only flips which one is visible. Compose has no
+    // View.GONE: a parked page still costs a measure/layout pass and, worse, stays visible to
+    // the TV firmware's own focus finder — that is what broke Up/Down on FFalcon/TCL sets.
+    // So we emulate GONE by *removing* the composable: only the page on screen plus the one
+    // just left stay composed (the latter keeps scroll state for a quick switch back).
+    val mountedTabs = remember { androidx.compose.runtime.mutableStateListOf(drawnTab) }
+    androidx.compose.runtime.SideEffect {
+        if (mountedTabs.lastOrNull() != drawnTab) {
+            mountedTabs.add(drawnTab)
+            while (mountedTabs.size > 2) mountedTabs.removeAt(0)
+        }
+    }
     // The window's first focus has to land on a page, so Browse must be focusable during the
     // single frame before the NavHost resolves its start route — otherwise the session starts
     // with no focused node and every key is swallowed.
     val tabFocusOwner = activeTabRoot ?: if (currentRoute == null) TopNavTab.Browse else null
+    // First frame: SideEffect has not run yet, so the page being drawn must still count.
+    fun tabMounted(tab: TopNavTab): Boolean =
+        tab in mountedTabs || tab == drawnTab || tab == tabFocusOwner
+    // 让 Activity 知道当前是否处在内容页签（播放页/详情页时不兜底 UP）。
+    LaunchedEffect(activeTabRoot) { navVm.onContentTab = activeTabRoot != null }
+    // 第一行焦点上报：稳定的 lambda，避免 CompositionLocal 每次重组换实例。
+    val firstRowReporter = remember(navVm) { { focused: Boolean -> navVm.firstRowFocused = focused } }
     val tabLayerAlpha = remember {
         androidx.compose.animation.core.Animatable(if (activeTabRoot != null) 1f else 0f)
     }
@@ -428,6 +438,7 @@ fun AppShell(modifier: Modifier = Modifier, onStartupReady: () -> Unit = {}) {
     androidx.compose.runtime.CompositionLocalProvider(
         com.qqmusictv.ui.components.LocalMotionArtworkEnabled provides
             (playerState.motionArtworkEnabled && !playerState.lowPowerMode),
+        com.qqmusictv.ui.components.LocalFirstRowFocus provides firstRowReporter,
     ) {
     Box(modifier = modifier.fillMaxSize().background(shellColor)
         .onPreviewKeyEvent { event ->
@@ -545,25 +556,25 @@ fun AppShell(modifier: Modifier = Modifier, onStartupReady: () -> Unit = {}) {
                     )
                 }
             }
-            if (mountedTabs[TopNavTab.Browse] == true) {
+            if (tabMounted(TopNavTab.Browse)) {
                 TabPage(active = tabFocusOwner == TopNavTab.Browse,
                     drawn = drawnTab == TopNavTab.Browse, page = browseReturnPage,
                     content = browseContent,
                     foreign = { activeTabRoot?.let { requestTabFocus(it) } })
             }
-            if (mountedTabs[TopNavTab.Library] == true) {
+            if (tabMounted(TopNavTab.Library)) {
                 TabPage(active = tabFocusOwner == TopNavTab.Library,
                     drawn = drawnTab == TopNavTab.Library, page = libraryReturnPage,
                     content = libraryContent,
                     foreign = { activeTabRoot?.let { requestTabFocus(it) } })
             }
-            if (mountedTabs[TopNavTab.Search] == true) {
+            if (tabMounted(TopNavTab.Search)) {
                 TabPage(active = tabFocusOwner == TopNavTab.Search,
                     drawn = drawnTab == TopNavTab.Search, page = searchReturnPage,
                     content = searchContent,
                     foreign = { activeTabRoot?.let { requestTabFocus(it) } })
             }
-            if (mountedTabs[TopNavTab.Dev] == true) {
+            if (tabMounted(TopNavTab.Dev)) {
                 TabPage(active = tabFocusOwner == TopNavTab.Dev,
                     drawn = drawnTab == TopNavTab.Dev, page = devReturnPage,
                     content = devContent,
