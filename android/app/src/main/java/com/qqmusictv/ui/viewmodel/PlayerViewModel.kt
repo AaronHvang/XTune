@@ -1954,7 +1954,9 @@ class PlayerViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { repo.prefetchLyrics(song.id, song.title, song.artistName, song.durationMs / 1000) }
         }
-        if (!serverPrefs.serverReachable) return
+        // Note: prefetchUrl() returns the *local* InAppWebServer gateway (127.0.0.1),
+        // so check webServer.running, not the optional external PC proxy (serverPrefs.serverReachable).
+        if (!webServer.running) return
         val url = repo.prefetchUrl(song.id)
         webServer.addLog("PRE", "prefetch start song=${song.title} url=$url")
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {

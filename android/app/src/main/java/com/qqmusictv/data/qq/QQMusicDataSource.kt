@@ -160,10 +160,16 @@ class QQMusicDataSource @Inject constructor(
                 }.getOrNull()
             }
             if (charts.isNotEmpty()) add(HomeSection("排行榜", charts))
-            add(HomeSection("推荐歌单", api.recommendPlaylists(20).map { toPlaylistAlbum(it) }))
+            // Each section gets its own runCatching so one failed API never kills the whole feed.
+            runCatching {
+                val albums = api.recommendPlaylists(20).map { toPlaylistAlbum(it) }
+                if (albums.isNotEmpty()) add(HomeSection("推荐歌单", albums))
+            }
             GENRES.take(6).forEach { (id, name) ->
-                val albums = api.recommendPlaylists(20, id).map { toPlaylistAlbum(it) }
-                if (albums.isNotEmpty()) add(HomeSection(name, albums))
+                runCatching {
+                    val albums = api.recommendPlaylists(20, id).map { toPlaylistAlbum(it) }
+                    if (albums.isNotEmpty()) add(HomeSection(name, albums))
+                }
             }
             // ── 个性化推荐 ──
             // 猜你喜欢：登录态 guessLikeSongs（QQ 硬上限约 5 首），不够就用雷达推荐补足
