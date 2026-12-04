@@ -32,11 +32,7 @@ internal fun playerMotionDuration(enabled: Boolean): Int = if (enabled) PlayerMo
 internal const val PlayerColumnMotionDurationMs = 500
 internal val PlayerColumnEasing = CubicBezierEasing(0.45f, 0f, 0.55f, 1f)
 
-/** A manually opened lyrics view returns within the player; portrait remains forced full-screen. */
-@Composable
-internal fun FullScreenLyricsBackHandler(preferred: Boolean, forced: Boolean, enabled: Boolean = true, onReturnToSplit: () -> Unit) {
-    BackHandler(enabled = enabled && preferred && !forced, onBack = onReturnToSplit)
-}
+/** 全屏歌词已移除，Back 直接回到分屏由上层处理。 */
 
 internal data class PlayerColumnSpacing(val side: Dp, val gap: Dp)
 
@@ -163,7 +159,6 @@ internal fun PlayerPlayFocusEffect(focus: androidx.compose.ui.focus.FocusRequest
  */
 internal enum class PlayerMode {
     Split,            // 分屏模式（封面在左 + 歌词/控制在右）→ 播放按钮
-    FullScreen,       // 全屏模式（portrait 或手动全屏歌词）→ 播放按钮
     PlayButton,       // chrome 隐藏时停放
 }
 
@@ -185,7 +180,6 @@ internal class PlayerFocusScope {
         if (!active) return  // 非活跃期（用户在其他页面）绝不抢焦点
         val target: FocusRequester = when (mode) {
             PlayerMode.Split, PlayerMode.PlayButton -> playFocus
-            PlayerMode.FullScreen -> fullPlayFocus
         } ?: return
         repeat(maxFrames) {
             withFrameNanos { }

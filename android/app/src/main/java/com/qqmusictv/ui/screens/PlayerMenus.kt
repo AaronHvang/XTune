@@ -53,19 +53,16 @@ internal fun PlayerBubbleMenu(visibility: MutableTransitionState<Boolean>, onDis
 
 @Composable
 internal fun LyricsOptionsButton(hidden: Boolean, expanded: Boolean, onExpandedChange: (Boolean)->Unit,
-    onToggleLyrics: ()->Unit, onFullScreen: ()->Unit, visualScale: Float=1f) {
+    onToggleLyrics: ()->Unit, visualScale: Float=1f) {
     val visibility=remember {MutableTransitionState(false)}
     visibility.targetState=expanded
     val firstFocus=remember {FocusRequester()}
-    val fullFocus=remember {FocusRequester()}
     Box(Modifier.size(36.dp)) {
         PlayerAccessoryButton(Glyph.LYRICS,tr(R.string.msg_140),selected=false,visualScale=visualScale,
             onContextMenu={onExpandedChange(true)}) {onExpandedChange(!expanded)}
         PlayerBubbleMenu(visibility,onDismiss={onExpandedChange(false)},initialFocus=firstFocus) {
-            NpMenuItem(if(hidden) tr(R.string.msg_141) else tr(R.string.msg_142),Modifier.focusRequester(firstFocus).focusProperties {down=fullFocus},
+            NpMenuItem(if(hidden) tr(R.string.msg_141) else tr(R.string.msg_142),Modifier.focusRequester(firstFocus),
                 icon=Glyph.LYRICS,iconAlpha=if(hidden) 1f else 0.5f) {onExpandedChange(false);onToggleLyrics()}
-            NpMenuItem(tr(R.string.msg_143),Modifier.focusRequester(fullFocus).focusProperties {up=firstFocus},
-                icon=Glyph.FULLSCREEN) {onExpandedChange(false);onFullScreen()}
         }
     }
 }

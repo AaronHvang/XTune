@@ -131,9 +131,6 @@ fun NowPlayingScreen(
     var showSongDestinations by remember(song?.id) { mutableStateOf(false) }
     var showLyricsMenu by remember { mutableStateOf(false) }
     var lyricsHidden by rememberSaveable { mutableStateOf(false) }
-    // A portrait viewport overrides presentation without changing the user's normal choice.
-    var preferredFullScreenLyrics by rememberSaveable { mutableStateOf(false) }
-    var lyricsHiddenBeforeFullScreen by rememberSaveable { mutableStateOf(false) }
     val uiMotion = LocalUiMotion.current
     val chromeAlpha by animateFloatAsState(if (chromeVisible) 1f else 0f, tween(playerMotionDuration(uiMotion.enabled)), label = "playerChrome")
     val idle by animateFloatAsState(if (chromeVisible) 0f else 1f, tween(playerMotionDuration(uiMotion.enabled)), label = "playerIdle")
@@ -148,7 +145,6 @@ fun NowPlayingScreen(
         onDispose {
             playerVm.nowPlayingVisible = false
             navVm.setPlayerChromeVisible(true)
-            navVm.fullScreenLyricsHasSplitOrigin = false
             // Reset while parked off-screen so the next entry starts from the centered frame
             // without visibly fading the already-settled layout back out.
             entryCentered = true
@@ -187,37 +183,20 @@ fun NowPlayingScreen(
     ) {
         val screenWidth = maxWidth
         val screenHeight = maxHeight
-        // Use the actual page viewport: every portrait size presents full-screen lyrics.
-        val forceFullScreenLyrics = constraints.maxWidth > 0 &&
-            constraints.maxHeight > constraints.maxWidth
-        val fullScreenLyrics = forceFullScreenLyrics || preferredFullScreenLyrics
-        // 全屏歌词进出（用户手动 preferred 或屏幕旋转 force）：scope 自动把焦点
-        // 切到当前模式下的播放按钮。
-        // 覆盖了原来 transferCoverFocus 时代没处理的三个缺口：C1(preferred 进全屏)、
-        // C2(preferred 退出全屏)、F1(forceFullScreenLyrics 屏幕旋转)。
-        LaunchedEffect(fullScreenLyrics) {
-            if (fullScreenLyrics) scope.launch { focusScope.enter(PlayerMode.FullScreen) }
-            else scope.launch { focusScope.enter(PlayerMode.Split) }
-        }
-        SideEffect { navVm.fullScreenLyricsHasSplitOrigin = preferredFullScreenLyrics && !forceFullScreenLyrics }
-        // 顶部胶囊的 DOWN 落点：在当前模式（分屏/全屏歌词）下回到播放按钮。
+        // 全屏歌词已移除 —— 始终分屏模式，焦点 scope 停在 Split。
+        LaunchedEffect(Unit) { scope.launch { focusScope.enter(PlayerMode.Split) } }
+        // 顶部胶囊的 DOWN 落点：回到播放按钮。
         SideEffect {
             contentFocusLink.request = if (active) ({
-                scope.launch { focusScope.enter(if (fullScreenLyrics) PlayerMode.FullScreen else PlayerMode.Split) }
+                scope.launch { focusScope.enter(PlayerMode.Split) }
             }) else null
         }
         DisposableEffect(Unit) { onDispose { contentFocusLink.request = null } }
         // Parked off-screen the page still composes, so every Back it registers must be inert:
         // otherwise it would swallow the Back meant for the page the user is actually on.
         androidx.activity.compose.BackHandler(enabled = active && !chromeVisible) { navVm.wakePlayerControls() }
-        androidx.activity.compose.BackHandler(enabled = active && showQueue && chromeVisible && !fullScreenLyrics) { navVm.toggleQueuePanel() }
-        FullScreenLyricsBackHandler(preferredFullScreenLyrics, forceFullScreenLyrics, enabled = active) {
-            preferredFullScreenLyrics = false
-            lyricsHidden = lyricsHiddenBeforeFullScreen
-            navVm.wakePlayerControls()
-        }
-        LaunchedEffect(forceFullScreenLyrics) { showSongDestinations = false }
-        val lyricsPanelVisible = !lyricsHidden && (fullScreenLyrics || !(showQueue && chromeVisible))
+        androidx.activity.compose.BackHandler(enabled = active && showQueue && chromeVisible) { navVm.toggleQueuePanel() }
+        val lyricsPanelVisible = !lyricsHidden && !(showQueue && chromeVisible)
         LaunchedEffect(song?.id, state.lyricsNotice, state.lyricsNoticeGeneration, state.isLoading, fontState.ready, lyricsPanelVisible) {
             if (state.lyricsNotice == com.qqmusictv.ui.viewmodel.LyricsNoticePhase.Pending &&
                 !state.isLoading && fontState.ready && state.lyrics.isEmpty() && lyricsPanelVisible &&
@@ -236,32 +215,8 @@ fun NowPlayingScreen(
             playing = state.isPlaying && active, reduceMotion = state.reduceMotion, lowPower = state.lowPowerMode,
             modifier = Modifier.fillMaxSize(),
         )
-        // Remount when switching orientation so the old split view cannot flash in portrait.
-        // Playback, queue, progress and chrome timing remain outside this presentation key.
-        key(forceFullScreenLyrics) {
-        FadeThrough(fullScreenLyrics, Modifier.fillMaxSize()) { displayedFullScreen ->
-            if (displayedFullScreen) {
-                FullScreenLyrics(
-                    lyrics = state.lyrics, progressState = smoothProgress, offsetMs = state.avLyricsMs,
-                    song = state.currentSong ?: song, isPlaying = state.isPlaying, onSeek = { playerVm.player.seekTo(it) },
-                    onPrev = playerVm::prev, onPlayPause = playerVm::togglePlayPause, onNext = playerVm::next,
-                    lyricsScale = state.lyricsScale, chromeVisible = chromeVisible,
-                    loading = state.isLoading && !state.isPlaying,
-                    showEmptyLyrics = emptyLyricsNoticeVisible(state,state),
-                    stationLaunch = state.stationLaunch,
-                    lyricsHidden = lyricsHidden,
-                    suppressPlayFocus = tabsFocused,
-                    playFocusRequester = fullPlayFocus,
-                    onSongInfoClick = { if (state.stationLaunch == null) showSongDestinations = !showSongDestinations },
-                    songInfoMenu = {
-                        SongDestinationsPopup(visible = showSongDestinations && state.stationLaunch == null,
-                            song = song, playerVm = playerVm, onDismiss = { showSongDestinations = false },
-                            onArtistClick = { showSongDestinations = false; onArtistClick(it) },
-                            onAlbumClick = { showSongDestinations = false; onAlbumClick(it) })
-                    },
-                )
-            } else {
-                PlayerPlayFocusEffect(playFocus,chromeVisible, suppressInitialFocus = tabsFocused)
+        // 全屏歌词已移除，始终渲染 PlayerSplitLayout。
+        PlayerPlayFocusEffect(playFocus,chromeVisible, suppressInitialFocus = tabsFocused)
                 val originalSide = (screenWidth * 0.075f).coerceIn(32.dp, 96.dp)
                 val originalGap = (screenWidth * 0.07f).coerceIn(36.dp, 112.dp)
                 val columnWidth = (screenWidth * 0.34f).coerceIn(260.dp, 380.dp)
@@ -339,7 +294,6 @@ fun NowPlayingScreen(
                                 FadeVisibility(chromeVisible, durationMs = PlayerMotionDurationMs) {
                                     LyricsOptionsButton(lyricsHidden,showLyricsMenu,{showLyricsMenu=it},
                                         onToggleLyrics={lyricsHidden=!lyricsHidden;navVm.closeQueuePanel()},
-                                        onFullScreen={lyricsHiddenBeforeFullScreen=lyricsHidden;lyricsHidden=false;navVm.closeQueuePanel();preferredFullScreenLyrics=true},
                                         visualScale=UnderCoverVisualScale)
                                 }
                             }
@@ -393,9 +347,6 @@ fun NowPlayingScreen(
                             }
                         }
                     })
-            }
-        }
-        }
         NextUpToast(
             smoothProgress, song.durationMs,
             (state.userQueue.firstOrNull() ?: state.queue.getOrNull(state.queueIndex + 1))?.title, song.id, visible = chromeVisible,

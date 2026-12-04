@@ -24,10 +24,9 @@ class NavigationViewModel @Inject constructor() : ViewModel() {
     fun setTabsFocused(focused: Boolean) { _tabsFocused.value = focused }
     private val _playerInteraction = MutableStateFlow(0L)
     val playerInteraction: StateFlow<Long> = _playerInteraction
-    var fullScreenLyricsHasSplitOrigin: Boolean = false
     private val wakeKeys = com.qqmusictv.ui.navigation.PlayerWakeKeyGate()
     fun consumePlayerWakeKey(event: android.view.KeyEvent): Boolean =
-        wakeKeys.consume(event, isOnNowPlaying, !_playerChromeVisible.value, fullScreenLyricsHasSplitOrigin, ::wakePlayerControls)
+        wakeKeys.consume(event, isOnNowPlaying, !_playerChromeVisible.value, wake = ::wakePlayerControls)
     fun wakePlayerControls() { _playerChromeVisible.value = true; notePlayerInteraction() }
     fun closeQueuePanel() { if (_toggleQueue.value % 2 != 0) _toggleQueue.value++ }
     fun setPlayerChromeVisible(visible: Boolean) { _playerChromeVisible.value = visible }
