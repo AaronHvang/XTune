@@ -804,7 +804,10 @@ class PlayerViewModel @Inject constructor(
                 _state.update { it.copy(isPlaying = true) }
             } else {
                 // Final give-up: nothing owned this failure — say why we skipped.
-                toast(if (serverPrefs.serverReachable) tr(R.string.msg_020, song)
+                // Check *local* InAppWebServer, not the optional external PC proxy (serverPrefs.serverReachable).
+                // XTune runs most users on the embedded local server; only show "无法连接服务器" if that
+                // local server isn't even up — otherwise the failure is the song/network, not the server.
+                toast(if (webServer.running) tr(R.string.msg_020, song)
                       else tr(R.string.msg_021))
                 advanceQueue()
             }
