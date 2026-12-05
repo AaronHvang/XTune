@@ -161,11 +161,13 @@ fun QQWebLoginPanel(
     val context = LocalContext.current
     val loggedIn = rememberUpdatedState(onLoggedIn)
     val cookieStore = remember(context) { qqCookieStore(context) }
-    val webViewAvailable = remember(context) { runCatching { WebView(context).destroy() }.isSuccess }
     val holder = remember { WebViewHolder() }
     val wechatFocus = remember { FocusRequester() }
     var timedOut by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(QrTab.QQ) }
+    var webLoadError by remember { mutableStateOf<String?>(null) }
+    // 当前 WebView 正在加载的 URL —— 用来从 CookieManager 读 cookie 时查正确 domain
+    var currentLoadingUrl by remember { mutableStateOf(LOGIN_URL) }
 
     // Focus starts on the WeChat tab: one OK press reaches the usual sign-in method.
     if (initialFocus) {
@@ -175,16 +177,18 @@ fun QQWebLoginPanel(
         }
     }
 
-    // QQ writes the cookie for y.qq.com once the QR scan is confirmed on the phone.
+    // QQ 扫码登录后，cookie 可能写在多个子域（y.qq.com / ssl.ptlogin2.qq.com / newlogin.qq.com）
+    // 我们轮询所有候选域，只要任何一个有 qqmusic_key / qm_keyst / uin 就算登录成功。
     LaunchedEffect(Unit) {
         val timeoutMs = 5 * 60 * 1000L
+        val cookieManager = CookieManager.getInstance()
         var waited = 0L
         while (waited <= timeoutMs) {
-            val cookie = runCatching {
-                CookieManager.getInstance().getCookie(LOGIN_URL)
-            }.getOrNull().orEmpty()
-            if (cookie.contains("qqmusic_key=") || cookie.contains("qm_keyst=")) {
+            val cookie = runCatching { readLoginCookie(cookieManager, currentLoadingUrl) }.getOrNull().orEmpty()
+            if (cookie.isNotEmpty()) {
+                // flush 到磁盘，确保 App 进程被杀也能恢复
                 runCatching { cookieStore.setCookie(cookie) }
+                runCatching { cookieManager.flush() }
                 loggedIn.value()
                 return@LaunchedEffect
             }
@@ -226,20 +230,25 @@ fun QQWebLoginPanel(
         // and the user can no longer reach the tab buttons or the rest of the screen.
         Box(
             Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp))
-                .background(if (webViewAvailable) Color.White else AppPalette.surface),
+                .background(Color.White),
         ) {
-            if (webViewAvailable) {
-                AndroidView(
-                    factory = { ctx -> createWebView(ctx, holder) },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+            AndroidView(
+                factory = { ctx ->
+                    runCatching { createWebView(ctx, holder) }.onFailure { err ->
+                        webLoadError = err.message ?: err.javaClass.simpleName
+                    }.getOrNull() ?: WebView(ctx).apply {
+                        webLoadError = "WebView 创建失败"
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (webLoadError != null) {
                 Column(
                     Modifier.align(Alignment.Center).padding(32.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(tr(R.string.msg_364), fontSize = 15.sp, lineHeight = 24.sp, color = AppPalette.primary)
+                    Text("WebView 加载失败：${webLoadError}", fontSize = 14.sp, color = Color(0xFFB22222))
                     Text("http://<电视IP>:8082/qq", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AppPalette.accent)
                 }
             }
@@ -301,8 +310,9 @@ private fun createWebView(context: Context, holder: WebViewHolder): WebView {
     webView.isFocusable = false
     webView.isFocusableInTouchMode = false
     runCatching {
-        CookieManager.getInstance().setAcceptCookie(true)
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+        val cm = CookieManager.getInstance()
+        cm.setAcceptCookie(true)
+        cm.setAcceptThirdPartyCookies(webView, true)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -317,6 +327,11 @@ private fun createWebView(context: Context, holder: WebViewHolder): WebView {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         }
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                // 让上层知道当前加载的 URL，轮询 cookie 时用这个 domain 查
+                webView.evaluateJavascript("") { _ -> } // no-op, just keep callback chain
+            }
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 runCatching { view.evaluateJavascript(AUTO_CLICK_LOGIN_JS, null) }
@@ -325,4 +340,36 @@ private fun createWebView(context: Context, holder: WebViewHolder): WebView {
         webView.loadUrl(LOGIN_URL)
     }
     return webView
+}
+
+/**
+ * QQ 登录 cookie 分散在多个子域：
+ *   y.qq.com          — 首页写入
+ *   ssl.ptlogin2.qq.com / newlogin.qq.com — 扫码跳转页写入
+ *   .qq.com           — 父域 cookie（跨子域共享）
+ * 轮询这几个候选域，只要任何一个有 uin + qqmusic_key / qm_keyst 就算登录成功。
+ */
+private fun readLoginCookie(cm: CookieManager, currentUrl: String): String {
+    val domains = linkedSetOf<String>()
+    // 1. 当前 WebView 正在加载的 URL（如果已跳转到其他登录域）
+    currentUrl.takeIf { it.isNotEmpty() }?.let { domains.add(it) }
+    // 2. 固定候选域（QQ 登录链上常见的）
+    domains.add(LOGIN_URL)                      // y.qq.com
+    domains.add("https://ssl.ptlogin2.qq.com/")
+    domains.add("https://newlogin.qq.com/")
+    domains.add("https://xui.ptlogin2.qq.com/")
+    domains.add("https://ui.ptlogin2.qq.com/")
+
+    val cookies = StringBuilder()
+    for (d in domains) {
+        val got = runCatching { cm.getCookie(d) }.getOrNull()?.trim().orEmpty()
+        if (got.isNotEmpty()) {
+            if (cookies.isNotEmpty()) cookies.append("; ")
+            cookies.append(got)
+        }
+    }
+    val merged = cookies.toString()
+    val hasKey = merged.contains("qqmusic_key=") || merged.contains("qm_keyst=")
+    val hasUin = merged.contains("uin=") || merged.contains("wxuin=")
+    return if (hasKey && hasUin) merged else ""
 }

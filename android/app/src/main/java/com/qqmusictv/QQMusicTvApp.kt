@@ -56,6 +56,12 @@ class QQMusicTvApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // 尽早启用 CookieManager，避免首次 getInstance() 异步加载磁盘 cookie 时
+        // 和 setAcceptCookie 竞争导致登录 cookie 读不到。
+        runCatching {
+            val cm = android.webkit.CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+        }
         com.qqmusictv.i18n.AppLanguage.initialize(this)
         com.qqmusictv.util.CrashReporter.install(this)
     }
