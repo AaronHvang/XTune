@@ -53,11 +53,11 @@ private fun spotlightLabel(album: Album): String = when {
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun SpotlightHeroCard(album: Album, width: Int = 360, onClick: () -> Unit) {
+fun SpotlightHeroCard(album: Album, width: Int = 360, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val tint = bgColor(album.artworkBgColor)
     Card(
         onClick = onClick,
-        modifier = Modifier.width(width.dp),
+        modifier = modifier.width(width.dp),
         scale = CardDefaults.scale(focusedScale = 1.055f, pressedScale = 0.97f),
         glow = CardDefaults.glow(glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None),
         border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),
@@ -104,13 +104,13 @@ fun SpotlightHeroCard(album: Album, width: Int = 360, onClick: () -> Unit) {
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-fun GradientCard(album: Album, width: Int = 250, onClick: () -> Unit, onLongClick: () -> Unit = {}, motionEnabled: Boolean = true) {
+fun GradientCard(album: Album, width: Int = 250, modifier: Modifier = Modifier, onClick: () -> Unit, onLongClick: () -> Unit = {}, motionEnabled: Boolean = true) {
     var focused by remember { mutableStateOf(false) }
     val tint = bgColor(album.artworkBgColor)
     Card(
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier.width(width.dp).onFocusChanged { focused = it.isFocused || it.hasFocus },
+        modifier = modifier.width(width.dp).onFocusChanged { focused = it.isFocused || it.hasFocus },
         scale = CardDefaults.scale(focusedScale = 1.066f, pressedScale = 0.97f),
         glow = CardDefaults.glow(glow = Glow.None, focusedGlow = Glow.None, pressedGlow = Glow.None),
         border = CardDefaults.border(border = Border.None, focusedBorder = Border.None, pressedBorder = Border.None),

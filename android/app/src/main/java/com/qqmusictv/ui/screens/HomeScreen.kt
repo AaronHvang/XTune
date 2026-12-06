@@ -8,12 +8,15 @@ import com.qqmusictv.ui.components.pageHorizontalInset
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qqmusictv.ui.viewmodel.PlayerViewModel
 import com.qqmusictv.ui.navigation.ReturnLazyRow as LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.tv.material3.*
 import com.qqmusictv.data.model.Album
@@ -49,6 +52,7 @@ internal fun HomeSectionRow(
     onPlaylistClick: (id: String, name: String, artworkUrl: String) -> Unit,
     onCategoryClick: (String) -> Unit,
     motionEnabled: Boolean = true,
+    boundary: ShelfBoundary,
 ) {
     val openCard: (Album) -> Unit = { album ->
         val isPlaylist = album.id.startsWith("pl.") || album.id.startsWith("p.")
@@ -62,6 +66,20 @@ internal fun HomeSectionRow(
         }
     }
 
+    // 统一的首尾 item 边界 modifier 构造
+    fun edge(idx: Int, total: Int): Modifier {
+        val first = idx == 0
+        val last = idx == total - 1
+        if (!first && !last) return Modifier
+        return Modifier
+            .then(if (first) Modifier.focusRequester(boundary.firstReq) else Modifier)
+            .then(if (last) Modifier.focusRequester(boundary.lastReq) else Modifier)
+            .focusProperties {
+                if (first) boundary.prevLastReq?.let { up = it }
+                if (last) boundary.nextFirstReq?.let { down = it }
+            }
+    }
+
     // "为你精选" hero — big square lockups with the caption below.
     if (section.style == "picks") {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -71,9 +89,10 @@ internal fun HomeSectionRow(
                 contentPadding = PaddingValues(horizontal = pageHorizontalInset, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(section.albums, key = { it.id }, contentType = { "picks" }) { album ->
+                itemsIndexed(section.albums, key = { _, a -> a.id }, contentType = { _, _ -> "picks" }) { idx, album ->
                     AlbumCard(
                         album = album, size = 210,
+                        modifier = edge(idx, section.albums.size),
                         onClick = { openCard(album) },
                         onLongClick = { if (album.id.startsWith("pl.") || album.id.startsWith("p.")) playerVm.shufflePlayPlaylist(album.id) },
                         motionEnabled = motionEnabled,
@@ -93,9 +112,10 @@ internal fun HomeSectionRow(
                 contentPadding = PaddingValues(horizontal = pageHorizontalInset, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                items(section.albums, key = { it.id }, contentType = { "gradient" }) { album ->
+                itemsIndexed(section.albums, key = { _, a -> a.id }, contentType = { _, _ -> "gradient" }) { idx, album ->
                     com.qqmusictv.ui.components.GradientCard(
                         album = album, width = 250,
+                        modifier = edge(idx, section.albums.size),
                         onClick = { openCard(album) },
                         onLongClick = { if (album.id.startsWith("pl.") || album.id.startsWith("p.")) playerVm.shufflePlayPlaylist(album.id) },
                         motionEnabled = motionEnabled,
@@ -117,14 +137,14 @@ internal fun HomeSectionRow(
             contentPadding        = PaddingValues(horizontal = pageHorizontalInset, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(section.albums, key = { it.id }, contentType = { "album" }) { album ->
+            itemsIndexed(section.albums, key = { _, a -> a.id }, contentType = { _, _ -> "album" }) { idx, album ->
                 val isPlaylist = album.id.startsWith("pl.") || album.id.startsWith("p.")
                 val isStation = album.id.startsWith("ra.")
-                // "Find Your Mood" cards carry the CategoryScreen prefix ("ac-"/"c-").
                 val isCategory = album.id.startsWith("ac-") || album.id.startsWith("c-") || album.id.startsWith("mr-")
                 AlbumCard(
                     album = album,
                     size = 130,
+                    modifier = edge(idx, section.albums.size),
                     onClick = {
                         when {
                             isCategory -> onCategoryClick(album.id)

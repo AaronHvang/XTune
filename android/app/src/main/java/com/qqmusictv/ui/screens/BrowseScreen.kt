@@ -24,6 +24,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -73,6 +76,20 @@ data class BrowseUiState(
     val shelves:   List<BrowseShelf> = emptyList(),
     /** Suppress the empty-feed skeleton until the saved shelves have been checked. */
     val isRestoringCache: Boolean    = false,
+)
+
+/**
+ * Shelf row 边界导航参数。给每个 LazyRow 的首尾 item 显式声明方向，
+ * 绕开某些定制 Android TV（如创维 MTK 固件）默认方向查找失效的问题。
+ * 标准 Android TV 上 LazyRow→LazyColumn 下一行的 fallback 自然工作，
+ * 但部分 MTK 平台会忽略非 focusable 中间容器（Text title 等），
+ * 导致 Down 键卡死在当前 row 内或完全不响应。
+ */
+internal data class ShelfBoundary(
+    val firstReq: FocusRequester,
+    val lastReq: FocusRequester,
+    val prevLastReq: FocusRequester?,
+    val nextFirstReq: FocusRequester?,
 )
 
 internal object BrowseFeedPolicy {
@@ -249,11 +266,6 @@ fun BrowseScreen(
         }
 
         RestorePostLoginHomeTop(listState, restoreTopAfterLogin, onPostLoginTopRestored)
-        val firstContentRow = state.shelves.indexOfFirst { it.albums.isNotEmpty() || it.videos.isNotEmpty() }
-        // 过滤掉 home 的"推荐歌单"(style=picks)，避免与 browse shelves 重复；
-        // 并把"排行榜"放到第一行。
-        // 过滤掉 home 的"推荐歌单"(title 含"推荐")，避免与 browse shelves 重复；
-        // browse shelves 里的"推荐歌单"排到最后；含"榜"的(巅峰榜/排行榜)排到最前。
         val filteredSections = sections.filter { !it.title.contains("推荐") }
         val orderedShelves = run {
             val personalizedTitles = setOf("猜你喜欢", "每日30首")
@@ -264,6 +276,22 @@ fun BrowseScreen(
         }
         val personalizedShelves = state.shelves.filter { it.title in setOf("猜你喜欢", "每日30首") }
         android.util.Log.d("QQBrowse", "orderedShelves=${orderedShelves.map { "${it.title}(a=${it.albums.size},v=${it.videos.size})" }}")
+
+        // 统一有序列表：personalized → home sections → ordered browse shelves
+        // 用 sealed class 统一处理 requester 分配，确保每行都有边界信息
+        val allShelfCount = personalizedShelves.size + filteredSections.size + orderedShelves.size
+        // 为每个 shelf 预先创建 first/last requester —— 用 2D 数组避免 remember 在 LazyColumn item scope 里的 key 冲突
+        val shelfFirstReqs = remember(allShelfCount) { Array(allShelfCount) { FocusRequester() } }
+        val shelfLastReqs  = remember(allShelfCount) { Array(allShelfCount) { FocusRequester() } }
+        fun boundaryFor(shelfIndex: Int) = ShelfBoundary(
+            firstReq = shelfFirstReqs[shelfIndex],
+            lastReq  = shelfLastReqs[shelfIndex],
+            prevLastReq = shelfIndex.takeIf { it > 0 }?.let { shelfLastReqs[it - 1] },
+            nextFirstReq = shelfIndex.takeIf { it + 1 < allShelfCount }?.let { shelfFirstReqs[it + 1] },
+        )
+        // 当前 shelf 在全局的 index（从 0 开始）
+        var globalShelfIdx = 0
+
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -272,13 +300,17 @@ fun BrowseScreen(
         ) {
             // 1. 个性化推荐（猜你喜欢、每日30首）最前
             itemsIndexed(personalizedShelves, key = { _, item -> "personal:${item.title}" }) { index, shelf ->
-                Box(Modifier.returnToTabOnUp(if (index == 0) onReturnToTab else null)) {
-                    BrowseVideoRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.videos, playerVm)
+                val boundary = boundaryFor(globalShelfIdx++)
+                val isTop = boundary.prevLastReq == null
+                Box(Modifier.returnToTabOnUp(if (isTop) onReturnToTab else null)) {
+                    BrowseVideoRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.videos, playerVm, boundary)
                 }
             }
             // 2. Home 推荐（华语流行 / 欧美热歌）
-            itemsIndexed(filteredSections, key = { _, section -> "home:${section.title}" }) { index, section ->
-                Box(Modifier.returnToTabOnUp(if (personalizedShelves.isEmpty() && index == 0) onReturnToTab else null)) {
+            itemsIndexed(filteredSections, key = { _, section -> "home:${section.title}" }) { _, section ->
+                val boundary = boundaryFor(globalShelfIdx++)
+                val isTop = boundary.prevLastReq == null
+                Box(Modifier.returnToTabOnUp(if (isTop) onReturnToTab else null)) {
                     HomeSectionRow(
                         section = section,
                         playerVm = playerVm,
@@ -286,19 +318,21 @@ fun BrowseScreen(
                         onPlaylistClick = onPlaylistClick,
                         onCategoryClick = onCategoryClick,
                         motionEnabled = !lowPower,
+                        boundary = boundary,
                     )
                 }
             }
             // 3. Browse shelves（排行榜、流派、推荐歌单）
-            itemsIndexed(orderedShelves, key = { _, item -> "browse:${item.title}" }) { index, shelf ->
-                val firstRow = personalizedShelves.isEmpty() && filteredSections.isEmpty() && index == orderedShelves.indexOfFirst { it.albums.isNotEmpty() || it.videos.isNotEmpty() }
-                Box(Modifier.returnToTabOnUp(if (firstRow) onReturnToTab else null)) {
+            itemsIndexed(orderedShelves, key = { _, item -> "browse:${item.title}" }) { _, shelf ->
+                val boundary = boundaryFor(globalShelfIdx++)
+                val isTop = boundary.prevLastReq == null
+                Box(Modifier.returnToTabOnUp(if (isTop) onReturnToTab else null)) {
                     when {
                         shelf.style == "spotlight" && shelf.albums.isNotEmpty() ->
-                            SpotlightRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.albums, onAlbumClick, onPlaylistClick, onCuratorClick, playerVm)
-                        shelf.videos.isNotEmpty() -> BrowseVideoRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.videos, playerVm)
+                            SpotlightRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.albums, onAlbumClick, onPlaylistClick, onCuratorClick, playerVm, boundary)
+                        shelf.videos.isNotEmpty() -> BrowseVideoRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.videos, playerVm, boundary)
                         else -> BrowseRow(com.qqmusictv.i18n.AppLanguage.heading(shelf.title), shelf.albums, onAlbumClick, onPlaylistClick, playerVm,
-                            shelf.roomId, onSeeAll, onCuratorClick)
+                            shelf.roomId, onSeeAll, onCuratorClick, boundary)
                     }
                 }
             }
@@ -316,26 +350,39 @@ private fun SpotlightRow(
     onPlaylistClick: (id: String, name: String, artworkUrl: String) -> Unit,
     onCuratorClick: (id: String) -> Unit,
     playerVm: PlayerViewModel?,
+    boundary: ShelfBoundary,
 ) {
     Column(Modifier.fillMaxWidth()) {
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.qqmusictv.ui.theme.AppPalette.primary,
             modifier = Modifier.padding(start = pageHorizontalInset, end = pageHorizontalInset, bottom = 14.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(albums, key = { it.id }, contentType = { "spotlight" }) { album ->
+            itemsIndexed(albums, key = { _, album -> album.id }, contentType = { _, _ -> "spotlight" }) { idx, album ->
+                val isFirst = idx == 0
+                val isLast = idx == albums.lastIndex
                 val isPlaylist = album.id.startsWith("pl.") || album.id.startsWith("p.")
                 val isStation = album.id.startsWith("ra.")
                 val isCurator = album.id.startsWith("ac-") || album.id.startsWith("c-") || album.id.startsWith("mr-")
                 val isSong = album.type == "songs"
-                com.qqmusictv.ui.components.SpotlightHeroCard(album = album, width = 360, onClick = {
-                    when {
-                        isCurator -> onCuratorClick(album.id)
-                        isStation -> playerVm?.playStation(album.id, album.artworkUrl(600), album.title)
-                        isPlaylist -> onPlaylistClick(album.id, album.title, album.artworkUrl(500) ?: "")
-                        isSong -> playerVm?.playSong(album)
-                        else -> onAlbumClick(album.id)
+                val borderModifier = if (isFirst || isLast) Modifier
+                    .then(if (isFirst) Modifier.focusRequester(boundary.firstReq) else Modifier)
+                    .then(if (isLast) Modifier.focusRequester(boundary.lastReq) else Modifier)
+                    .focusProperties {
+                        if (isFirst) boundary.prevLastReq?.let { up = it }
+                        if (isLast) boundary.nextFirstReq?.let { down = it }
+                    } else Modifier
+                com.qqmusictv.ui.components.SpotlightHeroCard(
+                    album = album, width = 360, modifier = borderModifier,
+                    onClick = {
+                        when {
+                            isCurator -> onCuratorClick(album.id)
+                            isStation -> playerVm?.playStation(album.id, album.artworkUrl(600), album.title)
+                            isPlaylist -> onPlaylistClick(album.id, album.title, album.artworkUrl(500) ?: "")
+                            isSong -> playerVm?.playSong(album)
+                            else -> onAlbumClick(album.id)
+                        }
                     }
-                })
+                )
             }
         }
     }
@@ -344,16 +391,26 @@ private fun SpotlightRow(
 /** Music-video shelf: wide 16:9 thumbnails; tapping plays the shelf into the fullscreen player. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun BrowseVideoRow(title: String, videos: List<com.qqmusictv.data.model.Song>, playerVm: PlayerViewModel) {
+private fun BrowseVideoRow(title: String, videos: List<com.qqmusictv.data.model.Song>, playerVm: PlayerViewModel, boundary: ShelfBoundary) {
     Column(Modifier.fillMaxWidth()) {
         Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = com.qqmusictv.ui.theme.AppPalette.primary,
             modifier = Modifier.padding(start = pageHorizontalInset, end = pageHorizontalInset, bottom = 14.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = pageHorizontalInset, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            val returnKeys=com.qqmusictv.ui.navigation.occurrenceKeys(videos.map { it.id })
-    items(videos.size, key = { returnKeys[it] }) { idx ->
+            val returnKeys = com.qqmusictv.ui.navigation.occurrenceKeys(videos.map { it.id })
+            items(count = videos.size, key = { idx: Int -> returnKeys[idx] }) { idx: Int ->
                 val v = videos[idx]
+                val isFirst = idx == 0
+                val isLast = idx == videos.lastIndex
+                val edgeModifier = if (isFirst || isLast) Modifier
+                    .then(if (isFirst) Modifier.focusRequester(boundary.firstReq) else Modifier)
+                    .then(if (isLast) Modifier.focusRequester(boundary.lastReq) else Modifier)
+                    .focusProperties {
+                        if (isFirst) boundary.prevLastReq?.let { up = it }
+                        if (isLast) boundary.nextFirstReq?.let { down = it }
+                    } else Modifier
                 Surface(
                     onClick = { playerVm.playAlbum(videos, idx) },
+                    modifier = edgeModifier,
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
                     colors = ClickableSurfaceDefaults.colors(containerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
@@ -388,6 +445,7 @@ private fun BrowseRow(
     roomId: String? = null,
     onSeeAll: (String) -> Unit = {},
     onCuratorClick: (id: String) -> Unit = {},
+    boundary: ShelfBoundary,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -400,12 +458,22 @@ private fun BrowseRow(
             contentPadding        = PaddingValues(horizontal = pageHorizontalInset, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            items(albums, key = { it.id }) { album ->
+            val total = albums.size + if (roomId != null) 1 else 0
+            itemsIndexed(albums, key = { _, album -> album.id }) { idx, album ->
+                val isFirst = idx == 0
+                val isLast = idx + 1 == total && roomId == null  // last AlbumCard when no SeeAll
                 val isPlaylist = album.id.startsWith("pl.") || album.id.startsWith("p.")
                 val isStation = album.id.startsWith("ra.")
                 val isCurator = album.id.startsWith("ac-") || album.id.startsWith("c-") || album.id.startsWith("mr-")
                 val isSong = album.type == "songs"
-                AlbumCard(album = album, size = 130, onClick = {
+                val edgeModifier = if (isFirst || isLast) Modifier
+                    .then(if (isFirst) Modifier.focusRequester(boundary.firstReq) else Modifier)
+                    .then(if (isLast) Modifier.focusRequester(boundary.lastReq) else Modifier)
+                    .focusProperties {
+                        if (isFirst) boundary.prevLastReq?.let { up = it }
+                        if (isLast) boundary.nextFirstReq?.let { down = it }
+                    } else Modifier
+                AlbumCard(album = album, size = 130, modifier = edgeModifier, onClick = {
                     when {
                         isCurator -> onCuratorClick(album.id)
                         isStation -> playerVm?.playStation(album.id, album.artworkUrl(600), album.title)
@@ -418,7 +486,14 @@ private fun BrowseRow(
             // "更多" — opens the shelf's full editorial room (e.g. Daily Top 100 → all 100 country
             // lists). Only shown when the service actually gave this shelf a room.
             if (roomId != null) {
-                item(key = "more-$roomId") { SeeAllCard(size = 130) { onSeeAll(roomId) } }
+                item(key = "more-$roomId") {
+                    SeeAllCard(
+                        size = 130,
+                        modifier = Modifier.focusRequester(boundary.lastReq).focusProperties {
+                            boundary.nextFirstReq?.let { down = it }
+                        }
+                    ) { onSeeAll(roomId) }
+                }
             }
         }
     }
@@ -427,7 +502,7 @@ private fun BrowseRow(
 /** The trailing "更多 →" card at the end of a shelf: a chevron over a subtle tile. */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun SeeAllCard(size: Int, onClick: () -> Unit) {
+private fun SeeAllCard(size: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier = Modifier.width(size.dp)) {
         com.qqmusictv.ui.components.TouchCard(
             onClick = onClick,
