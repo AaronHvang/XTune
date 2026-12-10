@@ -103,14 +103,14 @@ class V22PlayerUiTest {
         assertEquals(0,pinned);assertEquals(1,global)
     }
 
-    @Test fun lyricsBubbleCanHideRestoreAndEnterFullScreenWithoutChangingButtonStyle() {
+    @Test fun lyricsBubbleCanHideAndRestore() {
         compose.mainClock.autoAdvance=false
-        var hidden by mutableStateOf(false);var expanded by mutableStateOf(false);var full=0
+        var hidden by mutableStateOf(false);var expanded by mutableStateOf(false)
         compose.setContent {
             val mode = androidx.compose.ui.platform.LocalInputModeManager.current
             SideEffect { mode.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
             Box(Modifier.fillMaxSize().background(Color(0xFF303040)),Alignment.Center) {
-                LyricsOptionsButton(hidden,expanded,{expanded=it},{hidden=!hidden},{full++})
+                LyricsOptionsButton(hidden,expanded,{expanded=it},{hidden=!hidden})
             }
         }
         compose.onNodeWithContentDescription("歌词选项").performSemanticsAction(SemanticsActions.RequestFocus) {it()}
@@ -127,24 +127,16 @@ class V22PlayerUiTest {
         compose.mainClock.advanceTimeBy(100)
         compose.onNodeWithText("隐藏歌词").assertIsDisplayed()
         compose.onNodeWithText("隐藏歌词").assertIsFocused()
-        compose.onNodeWithText("全屏歌词").assertIsDisplayed()
         popupKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
         compose.mainClock.advanceTimeBy(600)
-        compose.onNodeWithText("全屏歌词").assertIsFocused()
-        popupKey(android.view.KeyEvent.KEYCODE_DPAD_UP)
         save("lyrics-bubble",popup=true)
         compose.onNodeWithText("隐藏歌词").performClick()
-        assertTrue(hidden);assertFalse(expanded);assertEquals(0,full)
+        assertTrue(hidden);assertFalse(expanded)
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithContentDescription("歌词选项").performClick()
         compose.mainClock.advanceTimeBy(600)
         compose.onNodeWithText("显示歌词").performClick()
         assertFalse(hidden)
-        compose.mainClock.advanceTimeBy(600)
-        compose.onNodeWithContentDescription("歌词选项").performClick()
-        compose.mainClock.advanceTimeBy(600)
-        compose.onNodeWithText("全屏歌词").performClick()
-        assertEquals(1,full);assertFalse(expanded)
     }
 
     @Test fun combinedOrderButtonCyclesFourStatesAndFavoriteAddsOnce() {
