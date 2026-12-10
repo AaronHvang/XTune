@@ -95,7 +95,7 @@ class InAppWebServer @Inject constructor(
                 addLog("OK", "Web server listening on port ${bound.localPort}; open ${serverUrl()} on your phone")
                 while (isActive) {
                     val client = bound.accept()
-                    launch { handle(client) }
+                    launch { handleSuspend(client) }
                 }
             } catch (e: Exception) {
                 synchronized(this@InAppWebServer) {
@@ -206,7 +206,11 @@ class InAppWebServer @Inject constructor(
         return "http://${current.address}:${current.port}"
     }
 
-    private suspend fun handle(socket: Socket) {
+    /** JVM reflection-friendly entry — wraps the suspend version in runBlocking.
+     *  Tests call this directly via getDeclaredMethod("handle", Socket). */
+    fun handle(socket: Socket) = runBlocking { handleSuspend(socket) }
+
+    private suspend fun handleSuspend(socket: Socket) {
         try {
             val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
             val out = BufferedOutputStream(socket.getOutputStream())
