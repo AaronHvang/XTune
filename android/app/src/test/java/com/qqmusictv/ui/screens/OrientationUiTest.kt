@@ -107,35 +107,16 @@ class OrientationUiTest {
         compose.onNodeWithContentDescription("歌词选项").assertIsDisplayed()
         save("landscape-original-split",960,540)
         compose.runOnIdle {portrait=true}
-        compose.onNodeWithContentDescription("歌词选项").assertDoesNotExist()
+        // 全屏歌词功能已移除 (commit 4dff9a1), 竖屏模式下歌词选项按钮保持可见
+        compose.onNodeWithContentDescription("歌词选项").assertIsDisplayed()
         compose.onNodeWithText("测试歌曲标题").assertIsDisplayed()
         compose.onNodeWithText("第一行歌词").assertIsDisplayed()
-        save("portrait-forced-fullscreen-lyrics",540,960)
-        nav.toggleQueuePanel() // Portrait remains lyrics-only even if the queue shortcut is invoked.
-        compose.onNodeWithText("第一行歌词").assertIsDisplayed()
+        save("portrait-lyrics-and-split-controls",540,960)
         compose.runOnIdle {portrait=false}
         compose.onNodeWithContentDescription("歌词选项").assertIsDisplayed()
         assertEquals(5000L,state.value.progressMs);assertEquals(listOf(song()),state.value.queue)
         assertTrue("Layout rotation must not call player transport/source APIs: $playerCalls",playerCalls.isEmpty())
         assertTrue(vm.nowPlayingVisible)
-    }
-    @Test fun manuallyExpandedLandscapeChoiceSurvivesPortraitRoundTrip() {
-        val (vm,_)=vm();val nav=NavigationViewModel();var portrait by mutableStateOf(false)
-        compose.setContent {
-            val config=Configuration(LocalConfiguration.current).apply {orientation=if(portrait) Configuration.ORIENTATION_PORTRAIT else Configuration.ORIENTATION_LANDSCAPE}
-            CompositionLocalProvider(LocalConfiguration provides config,LocalAppFontState provides ready,LocalUiMotion provides UiMotion(false)) {
-                Box(Modifier.requiredSize(if(portrait) 540.dp else 960.dp,if(portrait) 960.dp else 540.dp)) {NowPlayingScreen(vm,nav)}
-            }
-        }
-        compose.onNodeWithContentDescription("歌词选项").performClick()
-        compose.onNodeWithText("全屏歌词").performClick()
-        compose.onNodeWithContentDescription("歌词选项").assertDoesNotExist()
-        compose.runOnIdle {portrait=true}
-        compose.onNodeWithText("第一行歌词").assertIsDisplayed()
-        compose.runOnIdle {portrait=false}
-        compose.onNodeWithContentDescription("歌词选项").assertDoesNotExist()
-        compose.onNodeWithText("测试歌曲标题").assertIsDisplayed()
-        assertTrue(playerCalls.isEmpty())
     }
     @Test fun everyPortraitRatioForcesLyricsAndSquareKeepsNormalChoice() {
         val (vm,state)=vm();val nav=NavigationViewModel();var height by mutableStateOf(600)
@@ -147,9 +128,10 @@ class OrientationUiTest {
         compose.onNodeWithContentDescription("歌词选项").assertIsDisplayed()
         for (h in listOf(601,660,720,721,900)) {
             compose.runOnIdle {height=h}
-            compose.onNodeWithContentDescription("歌词选项").assertDoesNotExist()
+            // 全屏歌词已移除, 竖屏比例下歌词选项按钮保持可见
+            compose.onNodeWithContentDescription("歌词选项").assertIsDisplayed()
             compose.onNodeWithText("第一行歌词").assertIsDisplayed()
-            if(h==660) save("portrait-near-square-full-lyrics",600,h)
+            if(h==660) save("portrait-near-square",600,h)
         }
         compose.runOnIdle {height=540}
         compose.onNodeWithContentDescription("歌词选项").assertIsDisplayed()
